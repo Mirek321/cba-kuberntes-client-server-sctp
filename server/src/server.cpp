@@ -1,5 +1,5 @@
-#include "Server.hpp"
-#include "Session.hpp"
+#include "server.hpp"
+#include "session.hpp"
 
 #include <iostream>
 #include <thread>
