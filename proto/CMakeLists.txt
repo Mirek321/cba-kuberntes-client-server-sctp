@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project(proto LANGUAGES CXX)
 
-find_package(Protobuf REQUIRED CONFIG)
+find_package(Protobuf REQUIRED)
 
 add_library(proto_lib STATIC
     proto_helper.cpp

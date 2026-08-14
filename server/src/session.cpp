@@ -1,4 +1,4 @@
-#include "Session.hpp"
+#include "session.hpp"
 
 #include <iostream>
 #include <string>
@@ -18,7 +18,7 @@ Session::~Session()
 
 void Session::run()
 {
-    std::cout << "Session started\n";
+    std::cout << "Session ["<< socket_  <<"] started\n";
 
     char buffer[1024];
 
@@ -38,7 +38,7 @@ void Session::run()
 
         std::string message(buffer, received);
 
-        std::cout << "Received: "
+        std::cout << "Session ["<< socket_ <<"] "<< "Received: "
                   << message
                   << '\n';
 

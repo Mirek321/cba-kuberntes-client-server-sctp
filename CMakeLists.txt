@@ -29,6 +29,6 @@ enable_testing()
 # Existing folders in this repo are 'client' and 'server' (lowercase).
 # If you have directories named 'proto', 'Client', 'Server', or 'test', add them or rename accordingly.
 add_subdirectory(proto)
-add_subdirectory(Client)
-add_subdirectory(Server)
-add_subdirectory(test)
+add_subdirectory(client)
+add_subdirectory(server)
+#add_subdirectory(test)

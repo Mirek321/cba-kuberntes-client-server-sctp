@@ -10,7 +10,6 @@ target_include_directories(client_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${PROTO_INCLUDE_DIR}
     ${PROTO_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/external/sml/include
 )
 
 target_link_libraries(client_lib PUBLIC ${PROTO_LIB})
