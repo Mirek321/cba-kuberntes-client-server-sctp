@@ -39,6 +39,42 @@ void Client::run()
         return;
     }
 
+    /*
+     * Local address.
+     *
+     * For now we use only one local address.
+     * Later another address can be added to sctp_bindx().
+     */
+    sockaddr_in localAddress{};
+
+    localAddress.sin_family = AF_INET;
+    localAddress.sin_port = htons(0);
+
+    // Use wildcard local address so the client binds on any available interface.
+    // Binding a non-existent specific IP (e.g. 192.168.100.65) will cause sctp_bindx to fail.
+    localAddress.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    /*
+     * Bind local SCTP address.
+     *
+     * Currently only one address.
+     */
+    if (sctp_bindx(
+            socket_,
+            reinterpret_cast<sockaddr*>(&localAddress),
+            1,
+            SCTP_BINDX_ADD_ADDR) < 0)
+    {
+        perror("sctp_bindx");
+        return;
+    }
+
+
+    /*
+     * Server address.
+     *
+     * Currently only one remote address.
+     */
     sockaddr_in serverAddress{};
 
     serverAddress.sin_family = AF_INET;
@@ -53,13 +89,22 @@ void Client::run()
         return;
     }
 
-    // Connect to server
-    if (connect(
+
+    /*
+     * Connect using SCTP.
+     *
+     * Currently only one server address.
+     * Later this can contain multiple addresses.
+     */
+    sctp_assoc_t associationId{};
+
+    if (sctp_connectx(
             socket_,
             reinterpret_cast<sockaddr*>(&serverAddress),
-            sizeof(serverAddress)) < 0)
+            1,
+            &associationId) < 0)
     {
-        perror("connect");
+        perror("sctp_connectx");
         return;
     }
 
@@ -68,6 +113,7 @@ void Client::run()
               << ":"
               << port_
               << '\n';
+
 
     char buffer[1024];
     std::string message;
@@ -86,25 +132,45 @@ void Client::run()
             break;
         }
 
-        // Send message
-        ssize_t sent = send(
+
+        // Send message using sendmsg()
+        struct iovec sendIov{};
+
+        sendIov.iov_base = message.data();
+        sendIov.iov_len = message.size();
+
+        struct msghdr sendMsg{};
+
+        sendMsg.msg_iov = &sendIov;
+        sendMsg.msg_iovlen = 1;
+
+        ssize_t sent = sendmsg(
             socket_,
-            message.data(),
-            message.size(),
+            &sendMsg,
             0
         );
 
         if (sent < 0)
         {
-            perror("send");
+            perror("sendmsg");
             break;
         }
 
-        // Receive response
-        ssize_t received = recv(
+
+        // Receive response using recvmsg()
+        struct iovec recvIov{};
+
+        recvIov.iov_base = buffer;
+        recvIov.iov_len = sizeof(buffer);
+
+        struct msghdr recvMsg{};
+
+        recvMsg.msg_iov = &recvIov;
+        recvMsg.msg_iovlen = 1;
+
+        ssize_t received = recvmsg(
             socket_,
-            buffer,
-            sizeof(buffer),
+            &recvMsg,
             0
         );
 
