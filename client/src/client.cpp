@@ -1,20 +1,17 @@
 #include "client.hpp"
+#include "sctp_utils.hpp"
 
 #include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
 #include <netinet/sctp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-Client::Client(bool demo_mode, std::string address, uint16_t port)
-    : demo_mode_(demo_mode),
-      address_(std::move(address)),
-      port_(port),
+Client::Client(ClientConfig config)
+    : config_(std::move(config)),
       socket_(-1)
 {
 }
@@ -27,177 +24,66 @@ Client::~Client()
     }
 }
 
-void Client::run()
+bool Client::connect_to_server()
 {
-    // -------------------------------------------------
-    // Create SCTP socket
-    // -------------------------------------------------
-
     socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
-
     if (socket_ < 0)
     {
         perror("socket");
-        return;
+        return false;
     }
 
-    // -------------------------------------------------
-    // Local IP addresses - SCTP MULTIHOMING
-    // -------------------------------------------------
-
-    sockaddr_in local_addresses[2]{};
-
-    // Client IP 1
-    local_addresses[0].sin_family = AF_INET;
-    local_addresses[0].sin_port = htons(0);
-
-    if (inet_pton(
-            AF_INET,
-            "192.168.100.102",
-            &local_addresses[0].sin_addr) != 1)
+    if (!sctp_utils::set_streams(socket_, config_.streams) ||
+        !sctp_utils::subscribe_events(socket_, config_.events))
     {
-        std::cerr << "Invalid local IP: 192.168.100.102\n";
-        return;
+        return false;
     }
 
-    // Client IP 2
-    local_addresses[1].sin_family = AF_INET;
-    local_addresses[1].sin_port = htons(0);
-
-    if (inet_pton(
-            AF_INET,
-            "192.168.200.102",
-            &local_addresses[1].sin_addr) != 1)
+    // Binding several local addresses makes the client multihomed too.
+    if (!config_.bind_addresses.empty() &&
+        !sctp_utils::bind_all(socket_, config_.bind_addresses, 0))
     {
-        std::cerr << "Invalid local IP: 192.168.200.102\n";
-        return;
+        return false;
     }
 
-    // Bind both client addresses
-    if (sctp_bindx(
-            socket_,
-            reinterpret_cast<sockaddr*>(local_addresses),
-            2,
-            SCTP_BINDX_ADD_ADDR) < 0)
-    {
-        perror("sctp_bindx");
-        return;
-    }
-
-    std::cout << "SCTP socket bound to:\n";
-    std::cout << "  192.168.100.102\n";
-    std::cout << "  192.168.200.102\n\n";
-
-    // -------------------------------------------------
-    // Server IP addresses - SCTP MULTIHOMING
-    // -------------------------------------------------
-
-    sockaddr_in server_addresses[2]{};
-
-    // Server IP 1
-    server_addresses[0].sin_family = AF_INET;
-    server_addresses[0].sin_port = htons(port_);
-
-    if (inet_pton(
-            AF_INET,
-            "192.168.100.101",
-            &server_addresses[0].sin_addr) != 1)
-    {
-        std::cerr << "Invalid server IP: 192.168.100.101\n";
-        return;
-    }
-
-    // Server IP 2
-    server_addresses[1].sin_family = AF_INET;
-    server_addresses[1].sin_port = htons(port_);
-
-    if (inet_pton(
-            AF_INET,
-            "192.168.200.101",
-            &server_addresses[1].sin_addr) != 1)
-    {
-        std::cerr << "Invalid server IP: 192.168.200.101\n";
-        return;
-    }
-
-    // -------------------------------------------------
-    // Connect to server using both IP addresses
-    // -------------------------------------------------
-
-    sctp_assoc_t association_id{};
-
-    while (sctp_connectx(
-               socket_,
-               reinterpret_cast<sockaddr*>(server_addresses),
-               2,
-               &association_id) < 0)
+    // sctp_connectx gives the kernel every server address at once; the
+    // association then uses one as primary path and the rest as backups.
+    while (sctp_connectx(socket_,
+                         reinterpret_cast<sockaddr*>(config_.connect_addresses.data()),
+                         static_cast<int>(config_.connect_addresses.size()),
+                         nullptr) < 0)
     {
         perror("sctp_connectx");
-
-        std::cout
-            << "Server not ready. Retrying in 2 seconds...\n";
-
-        std::this_thread::sleep_for(
-            std::chrono::seconds(2));
+        std::cout << "Server not ready, retrying in 2 seconds...\n";
+        std::this_thread::sleep_for(std::chrono::seconds(2));
     }
 
-    std::cout << "Connected to server using SCTP multihoming\n";
-    std::cout << "Server IP 1: 192.168.100.101\n";
-    std::cout << "Server IP 2: 192.168.200.101\n";
-    std::cout << "Port: " << port_ << "\n\n";
+    std::cout << "Connected on port " << config_.port << '\n'
+              << "  local addresses: " << sctp_utils::local_addresses(socket_) << '\n'
+              << "  peer addresses:  " << sctp_utils::peer_addresses(socket_) << '\n';
+    return true;
+}
 
-    // -------------------------------------------------
-    // Send and receive
-    // -------------------------------------------------
-
-    auto send_and_receive =
-        [this](const std::string& message)
+bool Client::send_and_receive(const std::string& message, uint16_t stream)
+{
+    if (sctp_sendmsg(socket_, message.data(), message.size(),
+                     nullptr, 0, 0, 0, stream, 0, 0) < 0)
     {
-        iovec send_iov{};
+        perror("sctp_sendmsg");
+        return false;
+    }
 
-        send_iov.iov_base =
-            const_cast<char*>(message.data());
+    char buffer[65536];
 
-        send_iov.iov_len =
-            message.size();
+    // Notifications arrive on the same socket as data, so keep reading
+    // until the echo itself comes back.
+    while (true)
+    {
+        sctp_sndrcvinfo info{};
+        int flags = 0;
 
-        msghdr send_message{};
-
-        send_message.msg_iov =
-            &send_iov;
-
-        send_message.msg_iovlen =
-            1;
-
-        if (sendmsg(
-                socket_,
-                &send_message,
-                MSG_NOSIGNAL) < 0)
-        {
-            perror("sendmsg");
-            return false;
-        }
-
-        char buffer[1024];
-
-        iovec receive_iov{};
-
-        receive_iov.iov_base = buffer;
-        receive_iov.iov_len = sizeof(buffer);
-
-        msghdr receive_message{};
-
-        receive_message.msg_iov =
-            &receive_iov;
-
-        receive_message.msg_iovlen =
-            1;
-
-        const ssize_t received =
-            recvmsg(
-                socket_,
-                &receive_message,
-                0);
+        const ssize_t received = sctp_recvmsg(
+            socket_, buffer, sizeof(buffer), nullptr, nullptr, &info, &flags);
 
         if (received <= 0)
         {
@@ -205,55 +91,52 @@ void Client::run()
             return false;
         }
 
-        std::cout
-            << "Server: "
-            << std::string(
-                   buffer,
-                   static_cast<size_t>(received))
-            << "\n";
-
-        return true;
-    };
-
-    // -------------------------------------------------
-    // Demo mode
-    // -------------------------------------------------
-
-    if (demo_mode_)
-    {
-        for (int counter = 1; ; ++counter)
+        if (flags & MSG_NOTIFICATION)
         {
-            if (!send_and_receive(
-                    "Telemetry message #" +
-                    std::to_string(counter)))
-            {
-                break;
-            }
-
-            std::this_thread::sleep_for(
-                std::chrono::seconds(1));
+            sctp_utils::print_notification("", buffer, static_cast<size_t>(received));
+            continue;
         }
 
+        std::cout << "Server (stream " << info.sinfo_stream << "): "
+                  << std::string(buffer, static_cast<size_t>(received)) << '\n';
+        return true;
+    }
+}
+
+void Client::run()
+{
+    if (!connect_to_server())
+    {
         return;
     }
 
-    // -------------------------------------------------
-    // Interactive mode
-    // -------------------------------------------------
+    if (config_.demo)
+    {
+        for (unsigned counter = 1;; ++counter)
+        {
+            const auto stream = static_cast<uint16_t>(counter % config_.streams);
+            if (!send_and_receive("Telemetry message #" + std::to_string(counter), stream))
+            {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
 
     std::string message;
+    unsigned counter = 0;
 
-    while (std::cout << "> "
-           && std::getline(std::cin, message))
+    while (std::cout << "> " && std::getline(std::cin, message))
     {
         if (message == "exit")
         {
-            break;
+            return;
         }
 
-        if (!send_and_receive(message))
+        const auto stream = static_cast<uint16_t>(counter++ % config_.streams);
+        if (!send_and_receive(message, stream))
         {
-            break;
+            return;
         }
     }
 }

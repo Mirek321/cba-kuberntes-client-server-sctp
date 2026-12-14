@@ -1,10 +1,12 @@
 #include "session.hpp"
+#include "sctp_utils.hpp"
 
 #include <iostream>
 #include <string>
 
-#include <unistd.h>
+#include <netinet/sctp.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 Session::Session(int socket)
     : socket_(socket)
@@ -18,59 +20,41 @@ Session::~Session()
 
 void Session::run()
 {
-    std::cout << "Session [" << socket_ << "] started\n" << std::endl;
+    const std::string prefix = "Session [" + std::to_string(socket_) + "] ";
+    std::cout << prefix << "started\n";
 
-    char buffer[1024];
+    char buffer[65536];
 
     while (true)
     {
-        struct iovec iov{};
-        iov.iov_base = buffer;
-        iov.iov_len = sizeof(buffer);
+        sctp_sndrcvinfo info{};
+        int flags = 0;
 
-        struct msghdr msg{};
-        msg.msg_iov = &iov;
-        msg.msg_iovlen = 1;
-
-        ssize_t received = recvmsg(
-            socket_,
-            &msg,
-            0
-        );
+        const ssize_t received = sctp_recvmsg(
+            socket_, buffer, sizeof(buffer), nullptr, nullptr, &info, &flags);
 
         if (received <= 0)
         {
             break;
         }
 
-        std::string message(buffer, received);
-
-        std::cout << "Session [" << socket_ << "] "
-                  << "Received: "
-                  << message
-                  << '\n' << std::endl;
-
-        // Echo using sendmsg()
-        struct iovec sendIov{};
-        sendIov.iov_base = buffer;
-        sendIov.iov_len = received;
-
-        struct msghdr sendMsg{};
-        sendMsg.msg_iov = &sendIov;
-        sendMsg.msg_iovlen = 1;
-
-        ssize_t sent = sendmsg(
-            socket_,
-            &sendMsg,
-            0
-        );
-
-        if (sent < 0)
+        if (flags & MSG_NOTIFICATION)
         {
-            perror("sendmsg");
+            sctp_utils::print_notification(prefix.c_str(), buffer, static_cast<size_t>(received));
+            continue;
+        }
+
+        std::cout << prefix << "stream " << info.sinfo_stream << " received: "
+                  << std::string(buffer, static_cast<size_t>(received)) << '\n';
+
+        // Echo the message back on the same stream it arrived on.
+        if (sctp_sendmsg(socket_, buffer, static_cast<size_t>(received),
+                         nullptr, 0, 0, 0, info.sinfo_stream, 0, 0) < 0)
+        {
+            perror("sctp_sendmsg");
             break;
         }
     }
 
-    std::cout << "Session ended\n" << std::endl;
+    std::cout << prefix << "ended\n";
 }
