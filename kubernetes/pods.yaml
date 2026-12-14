@@ -18,7 +18,9 @@ spec:
     - name: server
       image: sctp-playground:local
       imagePullPolicy: Never
-      command: ["server"]
+      # Started through a shell, so that `kill` on the server works
+      # (PID 1 in a container ignores signals); the container then restarts.
+      command: ["sh", "-c", "server; echo \"server exited with code $?\""]
       env:
         - { name: SCTP_BIND,   value: "192.168.100.101,192.168.200.101" }
         - { name: SCTP_PORT,   value: "9999" }

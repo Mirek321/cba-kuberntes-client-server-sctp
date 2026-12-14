@@ -44,7 +44,7 @@ void Session::run()
             continue;
         }
 
-        std::cout << prefix << "stream " << info.sinfo_stream << " received: "
+        std::cout << sctp_utils::timestamp() << prefix << "stream " << info.sinfo_stream << " received: "
                   << std::string(buffer, static_cast<size_t>(received)) << '\n';
 
         // Echo the message back on the same stream it arrived on.

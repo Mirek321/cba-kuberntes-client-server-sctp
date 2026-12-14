@@ -37,6 +37,9 @@ bool set_streams(int socket, uint16_t streams);
 std::string local_addresses(int socket);
 std::string peer_addresses(int socket);
 
+// Wall-clock time "HH:MM:SS.mmm ", used to prefix log lines.
+std::string timestamp();
+
 // Print an SCTP notification (received with MSG_NOTIFICATION) to stdout.
 void print_notification(const char* prefix, const void* data, size_t length);
 

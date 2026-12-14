@@ -1,6 +1,8 @@
 #include "sctp_utils.hpp"
 
+#include <chrono>
 #include <charconv>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -214,6 +216,22 @@ std::string peer_addresses(int socket)
     return result;
 }
 
+std::string timestamp()
+{
+    using namespace std::chrono;
+    const auto now = system_clock::now();
+    const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
+    const std::time_t seconds = system_clock::to_time_t(now);
+
+    std::tm local{};
+    localtime_r(&seconds, &local);
+
+    char text[32];
+    std::snprintf(text, sizeof(text), "%02d:%02d:%02d.%03lld ",
+                  local.tm_hour, local.tm_min, local.tm_sec, static_cast<long long>(ms));
+    return text;
+}
+
 void print_notification(const char* prefix, const void* data, size_t length)
 {
     const auto* notification = static_cast<const sctp_notification*>(data);
@@ -222,7 +240,7 @@ void print_notification(const char* prefix, const void* data, size_t length)
         return;
     }
 
-    std::cout << prefix << "[event] ";
+    std::cout << timestamp() << prefix << "[event] ";
 
     switch (notification->sn_header.sn_type)
     {

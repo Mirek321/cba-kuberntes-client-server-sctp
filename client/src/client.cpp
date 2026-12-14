@@ -97,7 +97,7 @@ bool Client::send_and_receive(const std::string& message, uint16_t stream)
             continue;
         }
 
-        std::cout << "Server (stream " << info.sinfo_stream << "): "
+        std::cout << sctp_utils::timestamp() << "Server (stream " << info.sinfo_stream << "): "
                   << std::string(buffer, static_cast<size_t>(received)) << '\n';
         return true;
     }
