@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is a **C++20 SCTP (Stream Control Transmission Protocol) client-server application** with Protocol Buffers-based message serialization. The architecture uses async I/O (Boost ASIO), state machine management (SML), and multi-threaded session handling on the server side.
+This is a **C++20 SCTP (Stream Control Transmission Protocol) client-server application** with Protocol Buffers-based message serialization. The architecture uses multi-threaded session handling on the server side with blocking socket I/O and standard POSIX networking APIs.
 
 ## Build System & Commands
 
@@ -36,7 +36,7 @@ cmake --build build
 **CMake Configuration:**
 - C++20 standard required
 - Uses Protobuf 3 for message serialization
-- Links against: Boost (header-only ASIO), Protobuf, Threads, libsctp
+- Links against: Protobuf, Threads, libsctp
 - Compile commands exported: `build/compile_commands.json` (for LSP integration)
 
 ### Legacy Makefile Build (Simplified, for individual targets)
@@ -71,34 +71,36 @@ To enable tests:
   
 - **`server/`** - C++20 server implementation with session/FSM management
   - `main.cpp` - Entry point (creates Server, calls run())
-  - `src/server_router.cpp` - Message routing logic
-  - `src/fsm_registry.cpp` - Finite State Machine registry
+  - `src/server.cpp` - Server core implementation
   - `src/session.cpp` - Per-client session handler
   - `include/server.hpp` - Server class definition
   - `include/session.hpp` - Session class definition
 
 - **`proto/`** - Protocol Buffer definitions
   - `Message.proto` - Message schema with MessageType enum (REGISTER, REGISTERED, END, ENDED, TALKING)
-  - `proto_helper.cpp` - Protobuf utility functions
+  - `proto_helper.cpp`/`proto_helper.hpp` - Protobuf utility functions
   - Generates C++ code during CMake build into `build/proto/`
 
 ### Key Design Patterns
 
-1. **Async I/O with Boost ASIO** (header-only mode)
-   - Set `BOOST_ASIO_HEADER_ONLY` compile definition to include ASIO headers directly
+1. **POSIX Socket-based SCTP Communication**
+   - Uses standard POSIX socket APIs (`socket()`, `bind()`, `listen()`, `accept()`, `send()`, `recv()`)
+   - SOCK_STREAM sockets over IPPROTO_SCTP for reliable message delivery
+   - No dependency on async frameworks; blocking I/O per session
 
-2. **State Machine Library (SML)** for protocol state management
-   - Located in `external/sml/include/`
-   - Used by both server FSM registry and client
+2. **Multi-threaded Session Handling**
+   - Server creates a new thread per accepted connection via `std::thread().detach()`
+   - Each client connection runs in its own session thread
+   - Sessions operate independently with no explicit synchronization
 
-3. **Message Flow**: Protocol Buffer → SCTP → Session Handler → State Machine
-   - Server accepts connections per thread via `std::thread().detach()`
-   - Each client gets a dedicated `Session` object
-   - Messages serialized/deserialized using Protobuf
+3. **Message Serialization with Protocol Buffers**
+   - Messages defined in `proto/Message.proto` with MessageType enum
+   - Serialized/deserialized via generated Protobuf code
+   - Message flow: Client → SCTP → Server::run() → Session::run() → Protobuf decode → Response → Serialize → SCTP → Client
 
 4. **Library Separation**
-   - `server_lib` (STATIC): Reusable server components (routing, FSM, sessions)
-   - `client_lib` (STATIC): Reusable client components
+   - `server_lib` (STATIC): Server and Session core components
+   - `client_lib` (STATIC): Client communication component
    - `proto_lib` (STATIC): Protobuf generated code and helpers
 
 ## Key Conventions
@@ -116,7 +118,7 @@ To enable tests:
 **Add a new message type:**
 1. Update `proto/Message.proto` with new MessageType enum value or payload field
 2. Run CMake build (re-generates `build/proto/Message.pb.{h,cc}`)
-3. Update routing logic in `server/src/server_router.cpp`
+3. Update message handling logic in `server/src/session.cpp` or `server/src/server.cpp`
 
 **Add client/server logic:**
 - Extend `client_lib` or `server_lib` targets in respective CMakeLists.txt

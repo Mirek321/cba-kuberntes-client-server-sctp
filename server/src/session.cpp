@@ -18,16 +18,23 @@ Session::~Session()
 
 void Session::run()
 {
-    std::cout << "Session ["<< socket_  <<"] started\n";
+    std::cout << "Session [" << socket_ << "] started\n" << std::endl;
 
     char buffer[1024];
 
     while (true)
     {
-        ssize_t received = recv(
+        struct iovec iov{};
+        iov.iov_base = buffer;
+        iov.iov_len = sizeof(buffer);
+
+        struct msghdr msg{};
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+
+        ssize_t received = recvmsg(
             socket_,
-            buffer,
-            sizeof(buffer),
+            &msg,
             0
         );
 
@@ -38,24 +45,32 @@ void Session::run()
 
         std::string message(buffer, received);
 
-        std::cout << "Session ["<< socket_ <<"] "<< "Received: "
+        std::cout << "Session [" << socket_ << "] "
+                  << "Received: "
                   << message
-                  << '\n';
+                  << '\n' << std::endl;
 
-        // Echo
-        ssize_t sent = send(
+        // Echo using sendmsg()
+        struct iovec sendIov{};
+        sendIov.iov_base = buffer;
+        sendIov.iov_len = received;
+
+        struct msghdr sendMsg{};
+        sendMsg.msg_iov = &sendIov;
+        sendMsg.msg_iovlen = 1;
+
+        ssize_t sent = sendmsg(
             socket_,
-            buffer,
-            received,
+            &sendMsg,
             0
         );
 
         if (sent < 0)
         {
-            perror("send");
+            perror("sendmsg");
             break;
         }
     }
 
-    std::cout << "Session ended\n";
+    std::cout << "Session ended\n" << std::endl;
 }

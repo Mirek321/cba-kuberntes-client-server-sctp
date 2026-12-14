@@ -38,30 +38,36 @@ void Server::run()
         return;
     }
 
-    sockaddr_in address{};
+    	sockaddr_in addresses[2]{};
 
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-    address.sin_port = htons(port_);
+	addresses[0].sin_family = AF_INET;
+	addresses[0].sin_port = htons(port_);
+	inet_pton(AF_INET, "192.168.100.101", &addresses[0].sin_addr);
 
-    if (bind(
-            socket_,
-            reinterpret_cast<sockaddr*>(&address),
-            sizeof(address)) < 0)
-    {
-        perror("bind");
-        return;
-    }
+	addresses[1].sin_family = AF_INET;
+        addresses[1].sin_port = htons(port_);
+        inet_pton(AF_INET, "192.168.200.101", &addresses[1].sin_addr);
 
+	if (sctp_bindx(
+	        socket_,
+	        reinterpret_cast<sockaddr*>(addresses),
+	        2,
+	        SCTP_BINDX_ADD_ADDR) < 0)
+	{
+	    perror("sctp_bindx");
+	    return;
+		}
+
+	std::cout << "sctp_bindx successful\n" << std::endl;
     if (listen(socket_, 10) < 0)
     {
         perror("listen");
         return;
     }
-
+std::cout << "listen successful\n";
     std::cout << "SCTP server listening on "
               << port_
-              << '\n';
+              << '\n' <<  std::endl;
 
     while (true)
     {
@@ -77,7 +83,7 @@ void Server::run()
             continue;
         }
 
-        std::cout << "New client connected\n";
+        std::cout << "New client connected\n" << std::endl;
 
         std::thread(
             [clientSocket]()

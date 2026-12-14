@@ -11,13 +11,11 @@ add_library(server_lib STATIC
 
 target_include_directories(server_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${PROTO_INCLUDE_DIR}
-    ${PROTO_SOURCE_DIR}
 )
 
 target_link_libraries(server_lib PUBLIC
     Threads::Threads
-    ${PROTO_LIB}
+    sctp
 )
 
 # Server executable
@@ -27,8 +25,6 @@ add_executable(server
 
 target_include_directories(server PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${PROTO_INCLUDE_DIR}
-    ${PROTO_SOURCE_DIR}
 )
 
 target_link_libraries(server PRIVATE
