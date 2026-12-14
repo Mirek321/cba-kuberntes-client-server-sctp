@@ -1,3 +1,6 @@
+# Two extra networks for the pods (in addition to the normal Calico eth0).
+# Each one is a macvlan interface on a different node NIC, so an SCTP
+# association between the pods gets two independent paths.
 ---
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
@@ -12,17 +15,11 @@ spec:
         "capabilities": { "ips": true },
         "master": "enp0s3",
         "mode": "bridge",
-        "ipam": {
-          "type": "static"
-        }
+        "ipam": { "type": "static" }
       },
-      {
-        "capabilities": { "mac": true },
-        "type": "tuning"
-      }
+      { "type": "tuning", "capabilities": { "mac": true } }
     ]
   }'
-
 ---
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
@@ -37,67 +34,8 @@ spec:
         "capabilities": { "ips": true },
         "master": "enp0s8",
         "mode": "bridge",
-        "ipam": {
-          "type": "static"
-        }
+        "ipam": { "type": "static" }
       },
-      {
-        "capabilities": { "mac": true },
-        "type": "tuning"
-      }
+      { "type": "tuning", "capabilities": { "mac": true } }
     ]
   }'
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: server-pod
-  annotations:
-    k8s.v1.cni.cncf.io/networks: '[
-      {
-        "name": "macvlan-conf",
-        "ips": ["192.168.100.101/24"]
-      },
-      {
-        "name": "macvlan-conf2",
-        "ips": ["192.168.200.101/24"]
-      }
-    ]'
-spec:
-  containers:
-    - name: server
-      image: mirek321/cba-server:latest
-      command: ["./manage.sh", "run", "server"]
-      ports:
-        - name: sctp
-          containerPort: 9999
-          protocol: SCTP
-  automountServiceAccountToken: false
-
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: client-pod
-  annotations:
-    k8s.v1.cni.cncf.io/networks: '[
-      {
-        "name": "macvlan-conf",
-        "ips": ["192.168.100.102/24"]
-      },
-      {
-        "name": "macvlan-conf2",
-        "ips": ["192.168.200.102/24"]
-      }
-    ]'
-spec:
-  restartPolicy: Never
-  containers:
-    - name: client
-      image: mirek321/cba-client:latest
-      command: ["./manage.sh", "run", "client", "--demo", "192.168.100.101", "9999"]
-      ports:
-        - name: sctp
-          containerPort: 9999
-          protocol: SCTP
-  automountServiceAccountToken: false
