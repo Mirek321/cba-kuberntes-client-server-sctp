@@ -1,10 +1,12 @@
 #include "session.hpp"
+#include "sctp_utils.hpp"
 
 #include <iostream>
 #include <string>
 
-#include <unistd.h>
+#include <netinet/sctp.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 Session::Session(int socket)
     : socket_(socket)
@@ -18,44 +20,41 @@ Session::~Session()
 
 void Session::run()
 {
-    std::cout << "Session ["<< socket_  <<"] started\n";
+    const std::string prefix = "Session [" + std::to_string(socket_) + "] ";
+    std::cout << prefix << "started\n";
 
-    char buffer[1024];
+    char buffer[65536];
 
     while (true)
     {
-        ssize_t received = recv(
-            socket_,
-            buffer,
-            sizeof(buffer),
-            0
-        );
+        sctp_sndrcvinfo info{};
+        int flags = 0;
+
+        const ssize_t received = sctp_recvmsg(
+            socket_, buffer, sizeof(buffer), nullptr, nullptr, &info, &flags);
 
         if (received <= 0)
         {
             break;
         }
 
-        std::string message(buffer, received);
-
-        std::cout << "Session ["<< socket_ <<"] "<< "Received: "
-                  << message
-                  << '\n';
-
-        // Echo
-        ssize_t sent = send(
-            socket_,
-            buffer,
-            received,
-            0
-        );
-
-        if (sent < 0)
+        if (flags & MSG_NOTIFICATION)
         {
-            perror("send");
+            sctp_utils::print_notification(prefix.c_str(), buffer, static_cast<size_t>(received));
+            continue;
+        }
+
+        std::cout << sctp_utils::timestamp() << prefix << "stream " << info.sinfo_stream << " received: "
+                  << std::string(buffer, static_cast<size_t>(received)) << '\n';
+
+        // Echo the message back on the same stream it arrived on.
+        if (sctp_sendmsg(socket_, buffer, static_cast<size_t>(received),
+                         nullptr, 0, 0, 0, info.sinfo_stream, 0, 0) < 0)
+        {
+            perror("sctp_sendmsg");
             break;
         }
     }
 
-    std::cout << "Session ended\n";
+    std::cout << prefix << "ended\n";
 }

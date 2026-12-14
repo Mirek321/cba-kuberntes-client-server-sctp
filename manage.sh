@@ -42,14 +42,28 @@ do_rebuild() {
     do_build
 }
 
-do_test() {
-    cd "$BUILD"
-    if [[ ! -f CTestTestfile.cmake ]]; then
-        log_error "Test configuration not found. Run '$0 build' first."
-        exit 1
-    fi
-    log_info "Running tests..."
-    ctest --output-on-failure "$@"
+IMAGE="sctp-playground:local"
+
+do_image() {
+    log_info "Building container image $IMAGE..."
+    docker build -t "$IMAGE" "$ROOT"
+}
+
+do_k8s_load() {
+    do_image
+    log_info "Importing $IMAGE into containerd (needs sudo)..."
+    docker save "$IMAGE" | sudo ctr -n k8s.io images import -
+    log_info "Image available to Kubernetes as docker.io/library/$IMAGE"
+}
+
+do_up() {
+    kubectl apply -f "$ROOT/kubernetes/networks.yaml"
+    kubectl apply -f "$ROOT/kubernetes/pods.yaml"
+    kubectl wait --for=condition=Ready pod -l app=sctp-playground --timeout=120s
+}
+
+do_down() {
+    kubectl delete -f "$ROOT/kubernetes/pods.yaml" --ignore-not-found --wait=true
 }
 
 do_run() {
@@ -69,30 +83,18 @@ do_run() {
 
 do_help() {
     cat << EOF
-${GREEN}Usage:${NC} $(basename "$0") <command> [options]
+Usage: $(basename "$0") <command> [options]
 
-${GREEN}Commands:${NC}
-  build              Build the project (Release mode)
+Commands:
+  build              Build server and client locally (build/bin/)
   rebuild            Clean and build from scratch
   clean              Remove build artifacts
-  run <target> ...   Run server or client with optional arguments
-                     - run server [port]
-                     - run client [host] [port] [message]
-  test [opts]        Run tests with optional ctest arguments
-  proto              Regenerate Protobuf code (normally done by CMake)
+  run <target> ...   Run a local binary, e.g. run server --help
+  image              Build the container image ($IMAGE)
+  k8s-load           Build the image and import it into containerd (sudo)
+  up                 Create the Multus networks and the playground pods
+  down               Delete the playground pods
   help               Show this message
-
-${GREEN}Examples:${NC}
-  $(basename "$0") build
-  $(basename "$0") run server 5000
-  $(basename "$0") run client 127.0.0.1 5000 "hello"
-  $(basename "$0") test --verbose
-  $(basename "$0") rebuild
-
-${GREEN}Environment:${NC}
-  CMAKE_BUILD_TYPE   Default: Release
-  BUILD_DIR          Default: ./build
-
 EOF
 }
 
@@ -101,8 +103,10 @@ case "${1:-help}" in
     rebuild)  do_rebuild ;;
     clean)    do_clean ;;
     run)      shift; do_run "$@" ;;
-    test)     shift; do_test "$@" ;;
-    proto)    log_info "Regenerating Protobuf code..." && cd "$BUILD" && cmake .. && cmake --build . && log_info "Protobuf regenerated." ;;
+    image)    do_image ;;
+    k8s-load) do_k8s_load ;;
+    up)       do_up ;;
+    down)     do_down ;;
     help|--help|-h) do_help ;;
     *)        log_error "Unknown command: $1"; echo "Run '$(basename "$0") help' for usage." >&2; exit 1 ;;
 esac

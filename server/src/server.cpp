@@ -1,17 +1,16 @@
 #include "server.hpp"
 #include "session.hpp"
+#include "sctp_utils.hpp"
 
 #include <iostream>
 #include <thread>
 
-#include <unistd.h>
-#include <arpa/inet.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
 #include <netinet/sctp.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
-Server::Server(uint16_t port)
-    : port_(port),
+Server::Server(ServerConfig config)
+    : config_(std::move(config)),
       socket_(-1)
 {
 }
@@ -26,30 +25,23 @@ Server::~Server()
 
 void Server::run()
 {
-    socket_ = socket(
-        AF_INET,
-        SOCK_STREAM,
-        IPPROTO_SCTP
-    );
-
+    // One-to-one style SCTP socket: behaves like a TCP socket
+    // (listen / accept), but each accepted socket is an SCTP association.
+    socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP);
     if (socket_ < 0)
     {
         perror("socket");
         return;
     }
 
-    sockaddr_in address{};
+    const int reuse = 1;
+    setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
 
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-    address.sin_port = htons(port_);
-
-    if (bind(
-            socket_,
-            reinterpret_cast<sockaddr*>(&address),
-            sizeof(address)) < 0)
+    // Options set on the listening socket are inherited by accepted sockets.
+    if (!sctp_utils::set_streams(socket_, config_.streams) ||
+        !sctp_utils::subscribe_events(socket_, config_.events) ||
+        !sctp_utils::bind_all(socket_, config_.bind_addresses, config_.port))
     {
-        perror("bind");
         return;
     }
 
@@ -59,32 +51,25 @@ void Server::run()
         return;
     }
 
-    std::cout << "SCTP server listening on "
-              << port_
-              << '\n';
+    std::cout << "SCTP server listening on port " << config_.port << '\n'
+              << "  local addresses: " << sctp_utils::local_addresses(socket_) << '\n';
 
     while (true)
     {
-        int clientSocket = accept(
-            socket_,
-            nullptr,
-            nullptr
-        );
-
-        if (clientSocket < 0)
+        const int client_socket = accept(socket_, nullptr, nullptr);
+        if (client_socket < 0)
         {
             perror("accept");
             continue;
         }
 
-        std::cout << "New client connected\n";
+        std::cout << "New association, peer addresses: "
+                  << sctp_utils::peer_addresses(client_socket) << '\n';
 
-        std::thread(
-            [clientSocket]()
-            {
-                Session session(clientSocket);
-                session.run();
-            }
-        ).detach();
+        std::thread([client_socket]()
+        {
+            Session session(client_socket);
+            session.run();
+        }).detach();
     }
 }

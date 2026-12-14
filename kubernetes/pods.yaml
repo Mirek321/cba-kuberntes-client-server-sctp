@@ -1,0 +1,56 @@
+# SCTP playground pods. Both get two extra interfaces from Multus:
+#   net1 = 192.168.100.0/24 (path A), net2 = 192.168.200.0/24 (path B)
+# The image is built locally: ./manage.sh k8s-load
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sctp-server
+  labels: { app: sctp-playground }
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[
+      { "name": "macvlan-conf",  "ips": ["192.168.100.101/24"] },
+      { "name": "macvlan-conf2", "ips": ["192.168.200.101/24"] }
+    ]'
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: server
+      image: sctp-playground:local
+      imagePullPolicy: Never
+      # Started through a shell, so that `kill` on the server works
+      # (PID 1 in a container ignores signals); the container then restarts.
+      command: ["sh", "-c", "server; echo \"server exited with code $?\""]
+      env:
+        - { name: SCTP_BIND,   value: "192.168.100.101,192.168.200.101" }
+        - { name: SCTP_PORT,   value: "9999" }
+        - { name: SCTP_EVENTS, value: "1" }
+      ports:
+        - { name: sctp, containerPort: 9999, protocol: SCTP }
+      securityContext:
+        capabilities: { add: ["NET_ADMIN", "NET_RAW"] }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sctp-client
+  labels: { app: sctp-playground }
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[
+      { "name": "macvlan-conf",  "ips": ["192.168.100.102/24"] },
+      { "name": "macvlan-conf2", "ips": ["192.168.200.102/24"] }
+    ]'
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: client
+      image: sctp-playground:local
+      imagePullPolicy: Never
+      # The client pod just waits; you start clients with `kubectl exec`.
+      command: ["sleep", "infinity"]
+      env:
+        - { name: SCTP_BIND,    value: "192.168.100.102,192.168.200.102" }
+        - { name: SCTP_CONNECT, value: "192.168.100.101,192.168.200.101" }
+        - { name: SCTP_PORT,    value: "9999" }
+      securityContext:
+        capabilities: { add: ["NET_ADMIN", "NET_RAW"] }
